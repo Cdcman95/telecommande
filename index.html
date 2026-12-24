@@ -1,53 +1,50 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://accounts.spotify.com https://api.spotify.com; img-src 'self' data:; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.youtube.com; frame-src https://www.youtube.com; worker-src 'self' blob:; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://accounts.spotify.com https://api.spotify.com; img-src 'self' data: https://i.ytimg.com https://*.scdn.co https://*.spotifycdn.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Télécommande Ear 3a</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@800;900&family=Geist:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="style.css">
-</head><body>
-<main>
-<section class="band y">
-<div class="row head"><h1>Télécommande</h1><button id="pip" hidden>Mini-fenêtre</button></div>
-<div id="home"><div id="dock">
-<div class="scenes" id="scenes">
-<button data-s="talk" class="talk"><b>On me parle</b><span id="talkTxt">Pause et transparence</span></button>
-<button data-s="focus"><b>Focus</b><span>Bureau</span></button>
-<button data-s="meet"><b>Réunion</b><span>Musique coupée</span></button>
-<button data-s="rest"><b>Pause</b><span>Souffler</span></button>
-<button data-s="train"><b>Train</b><span id="trainTxt">Trajet</span></button>
-<button data-s="desk"><b>J'arrive au bureau</b><span>Spotify passe sur ce PC</span></button>
-<button data-s="nap"><b>Sieste</b><span id="napTxt">Réveil avant l'arrivée</span></button>
+<title>Bulle</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ffd60a'/%3E%3Ccircle cx='16' cy='16' r='7'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@900&family=Geist:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css?v=2">
+</head><body data-s="idle">
+<header>
+<button id="ears" class="pill" popovertarget="earPop"><i class="led" id="earLed"></i><span id="earTxt">Connecter les écouteurs</span></button>
+<button id="sp" class="pill"><i class="led" id="spLed"></i><span id="spTxt">Connecter Spotify</span></button>
+<button id="pip" class="pill end" title="Raccourci : M" hidden>Mini-fenêtre</button>
+</header>
+<div id="earPop" popover>
+<div id="earOn" hidden><p id="batt"></p><div class="seg" id="modes"></div><p class="soft">Ce que tu choisis est retenu pour le moment en cours.</p>
+<div class="row"><button data-ring="2" class="ghost">Sonner à gauche</button><button data-ring="3" class="ghost">Sonner à droite</button><button id="ringOff" class="ghost">Silence</button></div><button id="earBye" class="link">Déconnecter</button></div>
+<div id="earNo"><p id="earMsg">Sors les écouteurs du boîtier et vérifie qu'ils sont connectés à Windows.</p><button id="earGo" class="solid">Choisir mes écouteurs</button></div>
 </div>
-<div class="status"><div><span id="tLab">Minuteur</span><strong id="clock">25:00</strong></div><div><span>Gauche</span><strong id="b2">--</strong></div><div><span>Droite</span><strong id="b3">--</strong></div><div><span>Boîtier</span><strong id="b4">--</strong></div></div>
-<div class="now"><p id="track">Spotify non connecté</p><div class="row"><button id="prev" aria-label="Titre précédent" disabled>Précédent</button><button id="play" disabled>Lecture</button><button id="next" aria-label="Titre suivant" disabled>Suivant</button><button id="keep" disabled>Garder ce titre</button></div></div>
-<p id="msg" role="status"></p>
+
+<main>
+<section id="hero">
+<div id="home"><div id="dock" data-s="idle">
+<input id="task" type="text" maxlength="90" autocomplete="off" placeholder="Sur quoi tu travailles ?" aria-label="Tâche en cours">
+<div id="clock" role="timer">50:00</div>
+<div id="dots" aria-hidden="true"></div>
+<p id="state" role="status"></p>
+<div class="seg" id="durs" role="group" aria-label="Durée"></div>
+<button id="main"><span id="mainTxt">Commencer</span><kbd>Espace</kbd></button>
+<div class="row mid" id="side"></div>
+<div id="now" hidden><div class="line"><button id="play" class="round" aria-label="Lecture ou pause"></button><div class="grow"><p id="title"></p><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position dans le morceau"></div><button id="next" class="ghost">Suivant</button><button id="keep" class="ghost" title="Raccourci : G">Garder</button></div>
+<label class="vol">Volume<input id="vol" type="range" min="0" max="100" value="60"></label></div>
+<input id="note" type="text" maxlength="140" autocomplete="off" placeholder="Une idée te distrait ? Note-la et oublie-la" aria-label="Noter une distraction">
 </div></div>
-<p id="pipNote" hidden>La télécommande est dans la mini-fenêtre. Ferme-la pour la retrouver ici.</p>
+<p id="away" hidden>La mini-fenêtre est ouverte. Tu peux réduire celle-ci, mais ne ferme pas l'onglet.</p>
+<div id="ytBox" hidden><div id="yt"></div></div>
+<div id="notes" hidden><h2>À reprendre</h2><ul id="noteList"></ul></div>
 </section>
 
-<section class="band cols">
-<div><h2>Écouteurs</h2><p id="btNo" hidden>Ce navigateur ne permet pas le contrôle Bluetooth. Utilise Chrome ou Edge sur ordinateur.</p>
-<div id="btYes"><div class="row"><button id="bt" class="main">Connecter les écouteurs</button><span id="btMsg">Non connectés</span></div>
-<div class="row" id="anc"></div>
-<div class="row"><button data-ring="2" disabled>Faire sonner le gauche</button><button data-ring="3" disabled>Faire sonner le droit</button><button id="ringOff" disabled>Arrêter</button></div></div></div>
-<div><h2>Spotify</h2>
-<div id="spOff"><p>Crée une appli sur <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">le site développeur de Spotify</a>. Coche Web API et donne cette adresse de redirection :</p><div class="row"><code id="ruri"></code><button id="cpUri">Copier</button></div>
-<label>Client ID<input id="cid" type="text" autocomplete="off" spellcheck="false" placeholder="32 caractères"></label><p class="mut">Ne colle jamais le Client Secret : l'appli n'en a pas besoin.</p><button id="login" class="main">Se connecter à Spotify</button></div>
-<div id="spOn" hidden><p id="dev">Connecté</p><div class="row"><button id="reload">Actualiser les playlists</button><button id="logout">Se déconnecter</button></div>
-<div class="row pair"><label>Lien Spotify<input id="lk" type="text" placeholder="Podcast, album ou playlist"></label><label>Nom<input id="lkN" type="text" maxlength="40"></label><button id="lkAdd">Ajouter</button></div></div></div>
+<section id="lib">
+<div class="omni"><input id="omni" type="text" autocomplete="off" spellcheck="false" placeholder="Colle un set YouTube ou un lien Spotify, ou cherche ici" aria-label="Coller un lien ou chercher"><a id="ytFind" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=dj+set">Trouver un set sur YouTube</a></div>
+<div class="cards" id="cards"></div>
+<button id="more" class="link" hidden>Tout afficher</button>
+<div id="mom" hidden><h2>Moments gardés</h2><ul id="momList"></ul></div>
 </section>
-
-<section class="band"><h2>Régler les scènes</h2><div class="set" id="set"></div>
-<div class="row nums"><label>Focus (min)<input id="w" type="number" min="1" max="180"></label><label>Pause (min)<input id="b" type="number" min="1" max="60"></label><label>Trajet (min)<input id="trip" type="number" min="1" max="600"></label></div>
-<label class="check"><input id="auto" type="checkbox"> En Focus, lancer le minuteur et enchaîner avec la scène Pause</label>
-<label class="check"><input id="fit" type="checkbox"> En Train, choisir dans ma playlist des titres qui durent le temps du trajet</label>
-<label class="check"><input id="duck" type="checkbox"> Baisser Spotify quand je passe en transparence</label>
-<label class="check"><input id="voice" type="checkbox"> Annoncer l'arrivée à la voix, 10 puis 5 minutes avant</label>
-<p class="mut">En Train, les écouteurs passent en transparence 5 minutes avant l'arrivée. En Sieste, le son baisse pendant 10 minutes puis se coupe, et le réveil sonne 5 minutes avant l'arrivée. Le PC doit rester allumé et ouvert : garde aussi une alarme sur ton téléphone.</p>
-<p class="mut">Raccourcis quand la page ou la mini-fenêtre est active : 1 On me parle, 2 Focus, 3 Réunion, 4 Pause, 5 Train, 6 J'arrive au bureau, 7 Sieste.</p>
-<p class="mut">Les réglages et l'accès Spotify restent dans ce navigateur. Projet personnel, sans lien avec Nothing ni Spotify. Protocole Bluetooth documenté par le projet open source Ear (web).</p></section>
 </main>
-<script src="app.js"></script></body></html>
+<footer><button id="share" class="link">Copier mes sets pour un autre PC</button><span>Raccourcis : Espace pour le gros bouton, N pour noter, G pour garder, M pour la mini-fenêtre, Ctrl+V pour ajouter un lien.</span><span>Projet personnel, sans lien avec Nothing, Spotify ou YouTube. Protocole Bluetooth documenté par le projet Ear (web).</span></footer>
+<div id="toast" role="status" hidden><span id="toastTxt"></span><button id="undo" hidden>Annuler</button></div>
+<script src="app.js?v=2"></script></body></html>
