@@ -12,7 +12,7 @@ const CID = '32c766d296a5425c8c0430eda26a7cb6';
 
 /* ---------- Mémoire ---------- */
 const KEY = 'telecommande-ear3a', TOK = 'telecommande-spotify';
-const S = { v: 2, dur: 50, trip: 45, task: '', cur: '', lib: [], lists: [], at: {}, notes: [], moments: [], ytVol: 60, keep: '', kept: [], mode: { focus: 1, trip: 1, rest: 7, meet: 7 } };
+const S = { v: 2, dur: 50, trip: 45, task: '', cur: '', lib: [], lists: [], at: {}, notes: [], moments: [], ytVol: 60, queue: [], chans: [], key: '', long: true, keep: '', kept: [], mode: { focus: 1, trip: 1, rest: 7, meet: 7 } };
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const store = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 {
@@ -34,7 +34,7 @@ function say(m, undo) {
   if (pipW && !undo) flash(m);
 }
 let ft, flashed = '';
-const flash = m => { flashed = m; $('state').textContent = m; clearTimeout(ft); ft = setTimeout(() => { flashed = ''; render(); }, 5000); };
+const flash = m => { flashed = m; render(); clearTimeout(ft); ft = setTimeout(() => { flashed = ''; render(); }, 5000); };
 
 /* ---------- Écouteurs (trame 55 60 01, commande, longueur, n°, données, CRC-16) ---------- */
 const UU = 'aeac4a03-dff5-498f-843a-34487cf133eb';
@@ -83,22 +83,43 @@ async function btClose(m) {
   if (p) { try { await p.rd.cancel(); } catch {} try { p.wr.releaseLock(); } catch {} try { await p.s.close(); } catch {} }
   showEars(m);
 }
-async function btOpen(s) {
-  await s.open({ baudRate: 9600, bufferSize: 2048 });
-  const me = port = { s, wr: s.writable.getWriter(), rd: s.readable.getReader() }, feed = parser(rx); showEars();
-  (async () => { try { for (;;) { const { value, done } = await me.rd.read(); if (done) break; feed(value); } } catch {} me.rd.releaseLock(); if (port === me) btClose('Connexion perdue. Elle reprendra toute seule quand les écouteurs reviendront.'); })();
-  await tx(0xC007);
-  setTimeout(() => { if (port === me && !ready) btClose('Pas de réponse. Ferme Nothing X sur le téléphone, puis réessaie.'); }, 5000);
+// Une seule tentative à la fois : la reconnexion automatique et le bouton ne doivent jamais ouvrir le port ensemble
+let opening = null, choosing = false, nextTry = 0;
+function btOpen(s) {
+  return opening ??= (async () => {
+    showEars('Connexion en cours…'); $('earTxt').textContent = 'Connexion…';
+    try { await s.open({ baudRate: 9600, bufferSize: 2048 }); }
+    catch (e) { if (e.name !== 'InvalidStateError' || !s.readable || s.readable.locked) throw e; }
+    const me = port = { s, wr: s.writable.getWriter(), rd: s.readable.getReader() }, feed = parser(rx); showEars();
+    (async () => { try { for (;;) { const { value, done } = await me.rd.read(); if (done) break; feed(value); } } catch {} try { me.rd.releaseLock(); } catch {} if (port === me) btClose('Connexion perdue. Elle reprendra toute seule quand les écouteurs reviendront.'); })();
+    // Juste après l'ouverture, les écouteurs peuvent ignorer la première demande : on la répète
+    for (let k = 0; k < 8 && port === me && !ready; k++) { await tx(0xC007); await wait(900); }
+    if (port === me && !ready) { await btClose(); throw Error('muet'); }
+  })().finally(() => { opening = null; showEars(); });
 }
-let trying = false;
+const btWhy = e => e.message === 'muet' ? 'Les écouteurs ne répondent pas. Ferme Nothing X sur le téléphone, puis réessaie.'
+  : e.name === 'InvalidStateError' ? 'Un autre onglet utilise déjà les écouteurs. Ferme-le, puis réessaie.'
+  : 'Connexion impossible. Ferme les autres onglets Bulle, vérifie que les écouteurs sont connectés à Windows, puis réessaie. (' + e.name + ')';
 // Reconnexion sans clic dès que les écouteurs déjà autorisés sont là
-async function btAuto() { if (port || trying || !('serial' in navigator)) return; trying = true; try { const [p] = await navigator.serial.getPorts(); if (p) await btOpen(p); } catch { port = null; showEars(); } trying = false; }
+async function btAuto(now) {
+  if (port || opening || choosing || !('serial' in navigator) || (now !== true && Date.now() < nextTry)) return;
+  nextTry = Date.now() + 15000;
+  // Les écouteurs exposent plusieurs canaux : un seul comprend les commandes
+  const l = (await navigator.serial.getPorts()).filter(p => { const g = p.getInfo?.(); return !g || g.bluetoothServiceClassId === UU; });
+  let err; for (const p of l) { if (port || opening || choosing) return; try { return await btOpen(p); } catch (e) { err = e; } }
+  if (err) showEars(btWhy(err));
+}
 $('modes').append(...MODES.map(([n, v]) => { const b = mk('button', { textContent: n }); b.dataset.a = v; b.onclick = () => { setAnc(v); if (state in S.mode) { S.mode[state] = v; save(); } }; return b; }));
 $('earGo').onclick = async () => {
   if (!('serial' in navigator)) return showEars('Ouvre cette page dans Chrome ou Edge, sur ordinateur.');
-  try { await btOpen(await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [UU], filters: [{ bluetoothServiceClassId: UU }] })); }
-  catch (e) { port = null; showEars(e.name === 'NotFoundError' ? 'Aucun appareil choisi.' : 'Connexion impossible. Vérifie qu\'ils sont connectés à Windows et qu\'aucun autre onglet ne les utilise.'); }
+  let s; choosing = true;
+  try { s = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [UU], filters: [{ bluetoothServiceClassId: UU }] }); }
+  catch (e) { choosing = false; return showEars(e.name === 'NotFoundError' ? 'Aucun appareil choisi.' : btWhy(e)); }
+  // Une tentative automatique était peut-être déjà en route : on la laisse finir avant d'ouvrir
+  try { await opening?.catch(() => {}); if (!port) await btOpen(s); } catch (e) { showEars(btWhy(e)); }
+  choosing = false;
 };
+$('ears').addEventListener('click', () => btAuto(true));
 $('earBye').onclick = () => btClose('Écouteurs déconnectés de la page.');
 let arm = 0;
 document.querySelectorAll('[data-ring]').forEach(b => b.onclick = () => { const n = +b.dataset.ring; if (arm !== n) { arm = n; say('Retire-le de ton oreille, puis clique encore une fois.'); setTimeout(() => arm = 0, 5000); return; } arm = 0; tx(0xF002, [n, 1]); });
@@ -165,45 +186,80 @@ const showSp = () => { $('spLed').classList.toggle('on', !!tok); $('spTxt').text
 $('sp').onclick = () => { if (!tok) return login(); const t = tok; logout(); say('Spotify déconnecté.', () => { tok = t; store(TOK, t); showSp(); lists(); }); };
 
 /* ---------- YouTube ---------- */
-let yt = null, ytOk = false, ytState = -1, ytItem = null, ytFadeN = 0, apiP = null;
+let yt = null, ytOk = false, ytState = -1, ytItem = null, ytFadeN = 0, tv = null, ytDone = false, ytFree = null;
+// Position fiable : pendant une pub, YouTube peut annoncer celle de la pub. On l'ignore tant que le set n'a pas repris.
+let ytSeen = 0, ytWant = 0, ytWantEnd = 0;
 const ytOn = () => ytOk && (ytState === 1 || ytState === 3);
-const ytT = () => ytOk ? yt.getCurrentTime() || 0 : 0, ytD = () => ytOk ? yt.getDuration() || 0 : 0;
-const ytApi = () => apiP ??= new Promise((ok, no) => { window.onYouTubeIframeAPIReady = ok; document.head.append(mk('script', { src: 'https://www.youtube.com/iframe_api', onerror: () => { apiP = null; no(Error('YouTube est injoignable.')); } })); });
+const ytT = () => ytSeen, ytD = () => ytItem?.dur || 0;
+const ytFrom = pos => { ytSeen = ytWant = pos; ytWantEnd = Date.now() + 180000; };
+function ytSync() {
+  if (!ytOn() || !ytItem) return;
+  try { const t = yt.getCurrentTime() || 0, d = yt.getDuration() || 0; if (t < ytWant - 10 && Date.now() < ytWantEnd) return; ytWant = 0; ytSeen = t; if (d) ytItem.dur = d; } catch {}
+}
+const ytSeek = t => { t = Math.max(0, Math.min(t, ytD() ? ytD() - 2 : t)); ytWant = 0; ytSeen = t; yt.seekTo(t, true); };
 async function ytFade(from, to, ms) { const me = ++ytFadeN; for (let i = 0; i <= 12; i++) { if (me !== ytFadeN || !ytOk) return false; yt.setVolume(from + (to - from) * i / 12); await wait(ms / 12); } return true; }
-function ytEvent(e) {
-  ytState = e.data;
-  if (ytState === 1) {
-    src = 'yt'; const d = yt.getVideoData?.() || {};
-    if (ytItem) { if (d.title && d.video_id === ytItem.id && ytItem.n !== d.title) { ytItem.n = d.title; cards(); } ytItem.dur = ytD(); }
+function ytDrop() { tv?.remove(); tv = yt = null; ytOk = false; ytState = -1; ytFadeN++; ytFree?.(); ytFree = null; }
+function ytFrame(it, pos, play) {
+  ytDrop();
+  return new Promise((ok, no) => {
+    ytFree = ok; const f = tv = mk('iframe', { src: 'player.html?v=3', title: 'Lecteur YouTube', allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture' });
+    const live = g => a => { if (tv === f) g(a); };
+    const bad = live(() => { ytDrop(); no(Error('YouTube est injoignable.')); });
+    setTimeout(() => { if (!ytOk) bad(); }, 15000);
+    f.onload = () => f.contentWindow?.start?.({ id: it.id, at: pos, play }, { ready: live(p => { yt = p; ytOk = true; ok(); }), state: live(ytEvent), error: live(ytError), fail: bad });
+    tvHome().append(f);
+  });
+}
+function ytEvent(n) {
+  ytState = n;
+  if (n === 1) {
+    src = 'yt'; ytSync(); const d = yt?.getVideoData?.() || {};
+    if (ytItem && d.title && d.video_id === ytItem.id && ytItem.n !== d.title) { ytItem.n = d.title; save(); cards(); }
+    outside(true);
   }
-  if (ytState === 0 && ytItem) { ytItem.pos = 0; save(); cards(); if (state === 'focus' && S.dur === 'set') finish(); }
+  if (n === 0 && ytItem && !ytWant) { ytItem.pos = 0; ytSeen = 0; ytDone = true; save(); cards(); if (state === 'focus' && S.dur === 'set') finish(); else if (S.queue.length) nextUp(); }
   // Une avance rapide met aussi en pause un court instant : on vérifie avant de réagir
-  if (ytState === 1) outside(true);
-  if (ytState === 2 && Date.now() >= mine) setTimeout(() => { if (ytState === 2 && ytD() - ytT() > 3) outside(false, { k: 'yt' }); }, 500);
+  if (n === 2 && Date.now() >= mine) setTimeout(() => { if (ytState === 2 && ytD() - ytT() > 3) outside(false, { k: 'yt' }); }, 500);
   render();
 }
-async function ytPlay(it, at) {
-  ours(6000); const pos = at ?? (it.dur && it.pos > it.dur - 60 ? 0 : it.pos || 0);
-  await ytApi(); $('ytBox').hidden = false; ytItem = it; src = 'yt'; ytFadeN++;
-  const go = () => { yt.setVolume(8); yt.loadVideoById({ videoId: it.id, startSeconds: pos }); ytFade(8, S.ytVol, 2500); setTimeout(() => { if (ytItem === it && !ytOn() && ytState !== 2 && ytState !== 0) say('Clique une fois sur la vidéo pour la lancer.'); }, 6000); };
-  if (ytOk) return go();
-  if (yt) return;
-  yt = new YT.Player('yt', { width: '100%', height: '100%', playerVars: { playsinline: 1, rel: 0, origin: location.origin }, events: {
-    onReady: () => { ytOk = true; const i = ytItem; i === it ? go() : ytPlay(i); }, onStateChange: ytEvent,
-    onError: e => { const i = ytItem; ytState = -1; say([101, 150].includes(e.data) ? 'Ce set ne peut être lu que sur YouTube. Essaie une autre version.' : 'YouTube ne peut pas lire cette vidéo.', i && (() => remove(i, true))); $('undo').textContent = 'Retirer'; } } });
+function ytError(c) {
+  const i = ytItem; ytState = -1;
+  say([101, 150].includes(c) ? 'Ce set ne peut être lu que sur YouTube. Essaie une autre version.' : 'YouTube ne peut pas lire cette vidéo.', i && (() => remove(i, true)));
+  $('undo').textContent = 'Retirer';
 }
-const parse = s => {
-  s = s.trim(); let u; try { u = new URL(/^[\w-]+\.[a-z]/i.test(s) ? 'https://' + s : s); } catch { return null; }
-  const h = u.hostname.replace(/^(www|m|music)\./, '');
-  if (h === 'youtu.be' || h === 'youtube.com') {
-    const id = h === 'youtu.be' ? u.pathname.slice(1) : u.searchParams.get('v') || u.pathname.match(/^\/(?:live|embed|shorts)\/([\w-]+)/)?.[1];
-    if (!/^[\w-]{11}$/.test(id || '')) return null;
-    const t = (u.searchParams.get('t') || '').match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
-    return { k: 'yt', id, n: 'Set YouTube', at: t && t[0] ? (+t[1] || 0) * 3600 + (+t[2] || 0) * 60 + (+t[3] || 0) : undefined };
-  }
-  const m = h === 'open.spotify.com' ? u.pathname.match(/^\/(?:intl-[a-z-]+\/)?(playlist|album|show|artist)\/(\w{22})/) : u.protocol === 'spotify:' && u.pathname.match(/^(playlist|album|show|artist):(\w{22})$/);
-  return m ? { k: 'sp', id: `spotify:${m[1]}:${m[2]}`, n: { playlist: 'Playlist', album: 'Album', show: 'Podcast', artist: 'Artiste' }[m[1]] + ' Spotify' } : null;
-};
+async function ytPlay(it, at) {
+  ours(8000); const pos = at ?? (it.dur && it.pos > it.dur - 60 ? 0 : it.pos || 0);
+  ytItem = it; src = 'yt'; ytDone = false; ytFrom(pos); ytFadeN++; render();
+  if (ytOk) { yt.setVolume(8); yt.loadVideoById({ videoId: it.id, startSeconds: pos }); } else await ytFrame(it, pos, true);
+  if (!ytOk || ytItem !== it) return;
+  ytFade(8, S.ytVol, 2500); render();
+  setTimeout(() => { if (ytItem === it && src === 'yt' && !ytOn() && (ytState === -1 || ytState === 5)) say('Clique une fois sur la vidéo pour la lancer.'); }, 6000);
+}
+// Changer de fenêtre recharge le lecteur : on note où on en est, puis on reprend au même endroit
+function ytCarry() {
+  ytSync(); const had = !!tv && !!ytItem, on = ytOn(), at = ytSeen, it = ytItem; ours(9000); ytDrop();
+  return () => { if (had) mus(async () => { ytFrom(at); await ytFrame(it, at, on && src === 'yt'); if (ytOk) yt.setVolume(S.ytVol); render(); }); };
+}
+
+/* Recherche et chaînes : API officielle, avec la clé de l'utilisateur envoyée dans un en-tête */
+async function gapi(path, q, key = S.key) {
+  const r = await fetch(`https://www.googleapis.com/youtube/v3/${path}?` + new URLSearchParams(q), { headers: { 'X-Goog-Api-Key': key } }), j = await r.json().catch(() => ({}));
+  if (r.ok) return j;
+  const why = j.error?.errors?.[0]?.reason || '', m = j.error?.message || '';
+  throw Error(/quota|rateLimit/i.test(why) ? 'Limite YouTube du jour atteinte. Elle repart demain matin.' : /API key not valid/i.test(m) ? 'Cette clé n\'est pas valide.' : /referer|referrer/i.test(m) ? `La clé n'autorise pas ce site. Ajoute ${location.origin}/* dans ses restrictions.` : /disabled|has not been used/i.test(m) ? 'Active « YouTube Data API v3 » dans ton projet Google, puis attends quelques minutes.' : 'YouTube a refusé la demande.');
+}
+const plain = s => new DOMParser().parseFromString(s || '', 'text/html').documentElement.textContent;
+const isoDur = s => { const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(s || ''); return m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : 0; };
+async function videos(ids) {
+  const out = [];
+  for (let k = 0; k < ids.length; k += 50) out.push(...((await gapi('videos', { part: 'snippet,contentDetails,status', maxResults: 50, id: ids.slice(k, k + 50).join() })).items || []));
+  return out.filter(v => v.status?.embeddable !== false).map(v => ({ k: 'yt', id: v.id, n: plain(v.snippet.title), dur: isoDur(v.contentDetails?.duration), ch: { id: v.snippet.channelId, n: plain(v.snippet.channelTitle) }, at: v.snippet.publishedAt }));
+}
+async function ytSearch(q) {
+  const j = await gapi('search', { part: 'snippet', type: 'video', videoEmbeddable: 'true', maxResults: 12, q, ...(S.long && { videoDuration: 'long' }) });
+  return videos((j.items || []).map(i => i.id?.videoId).filter(Boolean));
+}
+async function uploads(ch, n) { const j = await gapi('playlistItems', { part: 'contentDetails', maxResults: n, playlistId: 'UU' + ch.slice(2) }); return (j.items || []).map(i => i.contentDetails.videoId); }
 
 /* ---------- Musique, quelle que soit la source ---------- */
 let src = null, held = null, spFadeN = 0;
@@ -215,9 +271,9 @@ async function playItem(it, at) {
   if (it.k === 'yt') { if (tok && st?.is_playing) { api('PUT', '/me/player/pause').catch(() => {}); st.is_playing = false; } await ytPlay(it, at); }
   else {
     if (!tok) return say('Connecte Spotify en haut de la page pour lire cette playlist.');
-    if (ytOk) { ytFadeN++; yt.pauseVideo(); } src = 'sp'; $('ytBox').hidden = true;
+    if (ytOk) { ours(5000); ytFadeN++; ytSync(); yt.pauseVideo(); } src = 'sp'; ytDone = false;
     await getState();
-    if (st?.context?.uri === it.id) await spPlay(undefined, true); else await spPlay({ context_uri: it.id }, true);
+    if (st?.context?.uri === it.id) await spPlay(undefined, true); else await spPlay(it.id.startsWith('spotify:track:') ? { uris: [it.id] } : { context_uri: it.id }, true);
     setTimeout(() => getState().catch(() => {}), 900);
   }
   render();
@@ -231,7 +287,7 @@ async function pauseMusic(soft) {
 }
 async function resumeMusic() {
   const h = held; held = null; ours();
-  if (h?.k === 'yt' && ytOk) { yt.seekTo(Math.max(0, ytT() - 5), true); yt.setVolume(5); yt.playVideo(); ytFade(5, S.ytVol, 1800); return; }
+  if (h?.k === 'yt' && ytOk) { ytSeek(ytT() - 5); yt.setVolume(5); yt.playVideo(); ytFade(5, S.ytVol, 1800); return; }
   if (h?.k === 'sp' && tok) {
     if (h.vol) await spVol(h.vol * .35).catch(() => { h.vol = 0; });
     if (h.pos != null) await api('PUT', '/me/player/seek?position_ms=' + Math.max(0, h.pos - 15000)).catch(() => {});
@@ -243,15 +299,19 @@ async function resumeMusic() {
   if (tok && st?.item) return spPlay(undefined, true);
 }
 // Au démarrage : ce qui joue déjà continue, sinon on reprend la dernière musique
-async function ensureMusic() { if (tok && !ytOn()) await getState().catch(() => {}); if (!playing()) await resumeMusic(); if (!playing() && !S.cur && !st?.item) say('Colle un lien YouTube ou Spotify pour ajouter ta musique.'); }
+async function ensureMusic() { if (ytDone && S.queue.length) return playItem(take()); if (tok && !ytOn()) await getState().catch(() => {}); if (!playing()) await resumeMusic(); if (!playing() && !S.cur && !st?.item) say('Colle un lien YouTube ou Spotify pour ajouter ta musique.'); }
 const mus = f => Promise.resolve().then(f).catch(e => src === 'yt' ? say(e.message) : spErr(e));
 $('play').onclick = () => mus(async () => { if (playing()) await pauseMusic(); else await resumeMusic(); render(); });
-$('next').onclick = () => mus(async () => { if (src === 'yt') { yt.seekTo(ytT() + 300, true); return; } await api('POST', '/me/player/next'); await wait(500); await getState(); });
+$('cover').onclick = () => { if (pipW && tv && src === 'yt' && !tvIn()) ytCarry()(); else $('play').click(); };
+const step = (s, path) => mus(async () => { if (src === 'yt') { if (ytOk) ytSeek(ytT() + s); return paint(); } if (!tok) return; await api('POST', '/me/player/' + path); await wait(500); await getState(); });
+$('back').onclick = () => step(-30, 'previous');
+$('fwd').onclick = () => step(30, 'next');
+$('skip').onclick = () => nextUp();
 let vt;
 $('vol').oninput = e => { const v = +e.target.value; if (src === 'yt') { ytFadeN++; S.ytVol = v; if (ytOk) yt.setVolume(v); save(); } else if (tok) { spFadeN++; if (st?.device) st.device.volume_percent = v; clearTimeout(vt); vt = setTimeout(() => spVol(v).catch(() => say('Cet appareil Spotify ne permet pas de régler le volume.')), 250); } };
 let seeking = false;
 $('seek').oninput = () => seeking = true;
-$('seek').onchange = e => { const r = e.target.value / 1000; seeking = false; mus(async () => { if (src === 'yt') yt.seekTo(ytD() * r, true); else if (st?.item) { st.progress_ms = st.item.duration_ms * r; stAt = Date.now(); await api('PUT', '/me/player/seek?position_ms=' + Math.round(st.progress_ms)); } }); };
+$('seek').onchange = e => { const r = e.target.value / 1000; seeking = false; mus(async () => { if (src === 'yt') { if (ytOk) ytSeek(ytD() * r); } else if (st?.item) { st.progress_ms = st.item.duration_ms * r; stAt = Date.now(); await api('PUT', '/me/player/seek?position_ms=' + Math.round(st.progress_ms)); } }); };
 const KEEP = 'Découvertes Ear 3a';
 async function keep() {
   if (src === 'yt' && ytItem) { const m = { id: ytItem.id, n: ytItem.n, t: Math.max(0, Math.floor(ytT()) - 15) }; S.moments.unshift(m); S.moments.length = Math.min(100, S.moments.length); save(); moments(); return say(`Moment gardé à ${clock(m.t)}.`); }
@@ -276,46 +336,144 @@ function outside(on, h) {
 /* ---------- Bibliothèque ---------- */
 const clock = s => { s = Math.max(0, Math.round(s)); const h = s / 3600 | 0, m = (s % 3600) / 60 | 0, p = n => String(n).padStart(2, '0'); return h ? `${h}:${p(m)}:${p(s % 60)}` : `${p(m)}:${p(s % 60)}`; };
 const human = s => s >= 3600 ? `${s / 3600 | 0} h ${String((s % 3600) / 60 | 0).padStart(2, '0')}` : `${Math.max(1, Math.round(s / 60))} min`;
+const parse = s => {
+  s = s.trim(); let u; try { u = new URL(/^[\w-]+\.[a-z]/i.test(s) ? 'https://' + s : s); } catch { return null; }
+  const h = u.hostname.replace(/^(www|m|music)\./, '');
+  if (h === 'youtu.be' || h === 'youtube.com') {
+    const c = u.pathname.match(/^\/(?:channel\/(UC[\w-]{22})|(@[^/]+))/); if (c && h === 'youtube.com') return { chan: c[1] || decodeURIComponent(c[2]) };
+    const id = h === 'youtu.be' ? u.pathname.slice(1) : u.searchParams.get('v') || u.pathname.match(/^\/(?:live|embed|shorts)\/([\w-]+)/)?.[1];
+    if (!/^[\w-]{11}$/.test(id || '')) return null;
+    const t = (u.searchParams.get('t') || '').match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+    return { k: 'yt', id, n: 'Set YouTube', at: t && t[0] ? (+t[1] || 0) * 3600 + (+t[2] || 0) * 60 + (+t[3] || 0) : undefined };
+  }
+  const m = h === 'open.spotify.com' ? u.pathname.match(/^\/(?:intl-[a-z-]+\/)?(playlist|album|show|artist|track)\/(\w{22})/) : u.protocol === 'spotify:' && u.pathname.match(/^(playlist|album|show|artist|track):(\w{22})$/);
+  return m ? { k: 'sp', id: `spotify:${m[1]}:${m[2]}`, n: { playlist: 'Playlist', album: 'Album', show: 'Podcast', artist: 'Artiste', track: 'Titre' }[m[1]] + ' Spotify' } : null;
+};
+const thumb = i => i?.k === 'yt' ? `https://i.ytimg.com/vi/${i.id}/mqdefault.jpg` : /^https:\/\//.test(i?.img || '') ? i.img : '';
+// Une musique lancée entre dans la bibliothèque, pour être retrouvée et reprise
+function own(i) { let x = find(i.id); if (!x) { x = { k: i.k, id: i.id, n: i.n, img: i.img, dur: i.dur, ch: i.ch, by: i.by }; S.lib.unshift(x); S.lib.length = Math.min(S.lib.length, 200); save(); } return x; }
+
+function card(i) {
+  const src = thumb(i), b = mk('button', { onclick: () => pick(i) }, src ? mk('img', { className: 'art', alt: '', loading: 'lazy', src }) : mk('span', { className: 'art' }), mk('b', { textContent: i.n }));
+  if (i.k === 'yt' && i.dur && i.pos > 30) b.append(mk('progress', { max: i.dur, value: i.pos }), mk('small', { textContent: 'Reste ' + human(i.dur - i.pos) }));
+  else b.append(mk('small', { textContent: [i.ch?.n || i.by || (i.k === 'yt' ? 'YouTube' : 'Spotify'), i.k === 'yt' && i.dur ? human(i.dur) : ''].filter(Boolean).join(', ') }));
+  const acts = mk('div', { className: 'acts' }), act = (t, f, l) => { const x = mk('button', { textContent: t, onclick: f }); x.setAttribute('aria-label', `${l || t} : ${i.n}`); acts.append(x); };
+  act('À suivre', () => { S.queue.push({ k: i.k, id: i.id, n: i.n, img: i.img, dur: i.dur, ch: i.ch, by: i.by }); save(); queue(); render(); say('Ajouté à la suite.'); });
+  if (i.ch?.id && !S.chans.some(c => c.id === i.ch.id)) act('Suivre la chaîne', () => follow(i.ch));
+  if (S.lib.includes(i)) act('Retirer', () => remove(i));
+  return mk('div', { className: 'card' + (i.id === S.cur ? ' cur' : '') }, b, acts);
+}
 let full = false;
 function cards() {
-  const q = $('omni').value.trim().toLowerCase(), f = parse(q) ? '' : q;
+  const q = $('omni').value.trim().toLowerCase(), f = parse(q) || found ? '' : q;
   const l = all().filter(i => i.n.toLowerCase().includes(f)).sort((a, b) => (S.at[b.id] || 0) - (S.at[a.id] || 0)), n = full || f ? l.length : 12;
-  $('ytFind').textContent = f ? `Chercher « ${f} » sur YouTube` : 'Trouver un set sur YouTube';
-  $('ytFind').href = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(f ? f + ' dj set' : 'dj set');
   $('more').hidden = l.length <= n;
-  $('cards').replaceChildren(...l.slice(0, n).map(i => {
-    const src = i.k === 'yt' ? `https://i.ytimg.com/vi/${i.id}/mqdefault.jpg` : /^https:\/\//.test(i.img || '') ? i.img : '';
-    const b = mk('button', { onclick: () => pick(i) }, src ? mk('img', { className: 'art', alt: '', loading: 'lazy', src }) : mk('span', { className: 'art' }), mk('b', { textContent: i.n }));
-    if (i.k === 'yt' && i.dur && i.pos > 30) b.append(mk('progress', { max: i.dur, value: i.pos }), mk('small', { textContent: 'Reste ' + human(i.dur - i.pos) }));
-    else b.append(mk('small', { textContent: i.k === 'yt' ? 'YouTube' + (i.dur ? ', ' + human(i.dur) : '') : 'Spotify' }));
-    const d = mk('div', { className: 'card' + (i.id === S.cur ? ' cur' : '') }, b);
-    if (S.lib.includes(i)) { const x = mk('button', { className: 'x', textContent: '×', onclick: () => remove(i) }); x.setAttribute('aria-label', 'Retirer ' + i.n); d.append(x); }
-    return d;
-  }), ...(l.length ? [] : [mk('p', { className: 'empty', textContent: f ? 'Rien à ce nom dans tes musiques.' : 'Copie le lien d\'un set YouTube, reviens ici et fais Ctrl+V. Il se lance tout de suite.' })]));
+  $('cards').replaceChildren(...l.slice(0, n).map(card), ...(l.length ? [] : [mk('p', { className: 'empty', textContent: f ? 'Rien à ce nom chez toi. Appuie sur Entrée pour chercher plus loin.' : 'Cherche un set en haut de la page, ou colle un lien YouTube avec Ctrl+V.' })]));
 }
 function remove(i, now) {
   const k = S.lib.indexOf(i); if (k < 0) return; S.lib.splice(k, 1); if (S.cur === i.id) S.cur = ''; save(); cards();
   if (!now) { $('undo').textContent = 'Annuler'; say('Retiré.', () => { S.lib.splice(k, 0, i); save(); cards(); }); }
 }
+const row = (t, f, x, g) => mk('li', {}, mk('button', { textContent: t, onclick: f }), mk('button', { textContent: x, className: 'link', onclick: g }));
 function moments() {
   $('mom').hidden = !S.moments.length;
-  $('momList').replaceChildren(...S.moments.map(m => { const x = mk('button', { textContent: 'Retirer', className: 'link', onclick: () => { S.moments = S.moments.filter(y => y !== m); save(); moments(); } }); return mk('li', {}, mk('button', { textContent: `${clock(m.t)}  ${m.n}`, onclick: () => { let i = find(m.id); if (!i) { i = { k: 'yt', id: m.id, n: m.n }; S.lib.unshift(i); } mus(() => playItem(i, m.t)); } }), x); }));
+  $('momList').replaceChildren(...S.moments.map(m => row(`${clock(m.t)}  ${m.n}`, () => pick({ k: 'yt', id: m.id, n: m.n }, m.t), 'Retirer', () => { S.moments = S.moments.filter(y => y !== m); save(); moments(); })));
 }
+
+/* File d'attente : la suite démarre à la fin du set en cours */
+function queue() {
+  $('next').hidden = !S.queue.length;
+  $('nextList').replaceChildren(...S.queue.map((i, k) => row(i.n + (i.dur ? ', ' + human(i.dur) : ''), () => { S.queue.splice(k, 1); save(); queue(); pick(i); }, 'Retirer', () => { S.queue.splice(k, 1); save(); queue(); render(); })));
+}
+const take = () => { const i = own(S.queue.shift()); save(); queue(); return i; };
+const nextUp = () => { if (S.queue.length) mus(() => playItem(take())); };
+
+/* Recherche : ta bibliothèque pendant que tu tapes, YouTube et Spotify avec Entrée */
+let found = null, findN = 0;
+function results() {
+  $('found').hidden = !found; if (!found) return cards();
+  $('foundT').textContent = found.t; $('long').hidden = found.chan || !S.key; $('long').classList.toggle('on', S.long); $('long').setAttribute('aria-pressed', S.long);
+  $('foundMsg').textContent = found.msg || ''; $('foundMsg').hidden = !found.msg;
+  $('foundAct').replaceChildren(...(found.chan || S.key ? [] : [mk('button', { className: 'solid', textContent: 'Activer la recherche YouTube', onclick: () => $('keyPop').showPopover() }), mk('button', { className: 'ghost', textContent: 'Chercher sur youtube.com', onclick: () => open('https://www.youtube.com/results?search_query=' + encodeURIComponent(found.t), '_blank', 'noopener') })]));
+  $('foundYt').replaceChildren(...(found.yt || []).map(i => card(find(i.id) || i)));
+  $('foundSpT').hidden = !found.sp?.length; $('foundSp').replaceChildren(...(found.sp || []).map(i => card(find(i.id) || i)));
+  cards();
+}
+async function spSearch(q) {
+  const j = await api('GET', '/search?' + new URLSearchParams({ q, type: 'track,playlist,album', limit: 5 }));
+  const pic = x => x?.find(y => y.width && y.width <= 320)?.url || x?.[0]?.url, by = x => x?.map(a => a.name).join(', ');
+  return [...(j.tracks?.items || []).filter(Boolean).map(t => ({ k: 'sp', id: t.uri, n: t.name, by: by(t.artists), img: pic(t.album?.images) })),
+    ...(j.playlists?.items || []).filter(Boolean).map(p => ({ k: 'sp', id: p.uri, n: p.name, by: 'Playlist', img: pic(p.images) })),
+    ...(j.albums?.items || []).filter(Boolean).map(a => ({ k: 'sp', id: a.uri, n: a.name, by: by(a.artists), img: pic(a.images) }))];
+}
+async function search(q) {
+  const me = ++findN, f = found = { t: q, msg: S.key || tok ? 'Recherche…' : '' }; results(); $('found').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const errs = [], go = async (k, p) => { try { f[k] = await p; } catch (e) { errs.push(e instanceof TypeError ? 'Pas de connexion.' : e.message); } if (me === findN) results(); };
+  await Promise.all([S.key && go('yt', ytSearch(q)), tok && go('sp', spSearch(q))]);
+  if (me !== findN) return;
+  f.msg = errs.join(' ') || (!f.yt?.length && !f.sp?.length && (S.key || tok) ? 'Aucun résultat.' : ''); results();
+}
+const closeFound = () => { findN++; found = null; $('omni').value = ''; results(); };
+$('foundX').onclick = closeFound;
+$('long').onclick = () => { S.long = !S.long; save(); search(found.t); };
+
+/* Chaînes suivies */
+let feedAt = 0, feedL = [];
+function chans() {
+  $('chan').hidden = !S.chans.length;
+  $('chips').replaceChildren(...S.chans.map(c => { const x = mk('button', { textContent: '×', onclick: () => { const k = S.chans.indexOf(c); S.chans.splice(k, 1); feedAt = 0; save(); chans(); feed(); say('Chaîne retirée.', () => { S.chans.splice(k, 0, c); feedAt = 0; save(); chans(); feed(); }); $('undo').textContent = 'Annuler'; } }); x.setAttribute('aria-label', 'Ne plus suivre ' + c.n); return mk('div', { className: 'chip' }, mk('button', { textContent: c.n, onclick: () => showChan(c) }), x); }));
+  $('feed').replaceChildren(...feedL.map(i => card(find(i.id) || i)));
+}
+async function feed() {
+  if (!S.chans.length || !S.key || Date.now() - feedAt < 3600000) { if (!S.chans.length) feedL = []; $('chanMsg').textContent = S.key || !S.chans.length ? '' : 'Active la recherche YouTube, en bas de page, pour voir leurs derniers sets.'; return chans(); }
+  feedAt = Date.now(); $('chanMsg').textContent = 'Recherche des derniers sets…';
+  try {
+    const ids = (await Promise.all(S.chans.slice(0, 20).map(c => uploads(c.id, 8).catch(e => { if (/Limite|clé/.test(e.message)) throw e; return []; })))).flat();
+    feedL = (await videos(ids)).filter(v => v.dur >= 1200).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 10);
+    $('chanMsg').textContent = feedL.length ? '' : 'Pas de set de plus de 20 minutes parmi leurs dernières vidéos.';
+  } catch (e) { feedAt = 0; $('chanMsg').textContent = e instanceof TypeError ? 'Pas de connexion à YouTube.' : e.message; }
+  chans();
+}
+async function showChan(c) {
+  if (!S.key) return $('keyPop').showPopover();
+  const me = ++findN, f = found = { t: c.n, chan: true, msg: 'Recherche…' }; results(); $('found').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  try { f.yt = await videos(await uploads(c.id, 30)); f.msg = f.yt.length ? '' : 'Aucune vidéo.'; } catch (e) { f.msg = e.message; }
+  if (me === findN) results();
+}
+function follow(c) { if (!S.chans.some(x => x.id === c.id)) S.chans.unshift({ id: c.id, n: c.n }); save(); feedAt = 0; feed(); results(); say(`Tu suis ${c.n}.`); }
+async function followLink(c) {
+  if (!S.key) { say('Active d\'abord la recherche YouTube pour suivre une chaîne.'); return $('keyPop').showPopover(); }
+  try { const x = (await gapi('channels', { part: 'snippet', ...(c[0] === '@' ? { forHandle: c } : { id: c }) })).items?.[0]; if (!x) return say('Chaîne introuvable.'); follow({ id: x.id, n: plain(x.snippet.title) }); } catch (e) { say(e.message); }
+}
+
+/* Clé YouTube */
+const keyUi = m => { $('keyMsg').textContent = m ?? (S.key ? 'Recherche activée.' : ''); $('keyDel').hidden = !S.key; };
+$('site').textContent = location.origin + '/*';
+$('keyGo').onclick = async () => {
+  const k = $('key').value.trim(); if (!k) return keyUi('Colle d\'abord ta clé.');
+  keyUi('Vérification…');
+  try { await gapi('videos', { part: 'id', id: 'aqz-KE-bpKQ' }, k); S.key = k; save(); $('key').value = ''; keyUi(); feedAt = 0; feed(); $('keyPop').hidePopover(); say('Recherche YouTube activée.'); if (found) search(found.t); } catch (e) { keyUi(e instanceof TypeError ? 'Pas de connexion à YouTube.' : e.message); }
+};
+$('key').onkeydown = e => { if (e.key === 'Enter') $('keyGo').click(); };
+$('keyDel').onclick = () => { S.key = ''; save(); keyUi('Clé retirée de ce PC.'); results(); };
+
 // Un clic sur une musique suffit : elle démarre, et la session avec
 function pick(i, at) {
+  i = own(i);
   if (['idle', 'rest', 'talk', 'meet'].includes(state)) { const back = state === 'talk' || state === 'meet' ? prev : null; run(() => focus({ item: i, at, back })); }
   else { setDur0 = null; mus(() => playItem(i, at)); }
   scrollTo({ top: 0, behavior: 'smooth' });
 }
 function add(text) {
   const p = parse(text); if (!p) return false;
-  const at = p.at; delete p.at; let i = find(p.id); if (!i) { i = p; S.lib.unshift(i); save(); }
-  $('omni').value = ''; cards(); pick(i, at); return true;
+  $('omni').value = ''; found = null; results();
+  if (p.chan) followLink(p.chan); else { const at = p.at; delete p.at; pick(p, at); }
+  return true;
 }
-$('omni').oninput = cards;
-$('omni').onkeydown = e => { if (e.key !== 'Enter') return; if (!add(e.target.value)) $('cards').querySelector('.card button')?.click(); };
+$('omni').oninput = () => { if (found) { findN++; found = null; results(); } else cards(); };
+$('omni').onkeydown = e => { const v = e.target.value.trim(); if (e.key === 'Escape') { closeFound(); e.target.blur(); } else if (e.key === 'Enter' && v && !add(v)) search(v); };
 $('more').onclick = () => { full = true; cards(); };
-addEventListener('paste', e => { const t = e.clipboardData?.getData('text') || ''; if (/^(task|note)$/.test(e.target?.id)) return; if (add(t)) e.preventDefault(); else if (e.target?.tagName !== 'INPUT' && t) say('Ce lien n\'est pas un set YouTube ni une musique Spotify.'); });
+addEventListener('paste', e => { const t = e.clipboardData?.getData('text') || ''; if (/^(task|note|key)$/.test(e.target?.id)) return; if (add(t)) e.preventDefault(); else if (e.target?.tagName !== 'INPUT' && t) say('Ce lien n\'est pas un set YouTube ni une musique Spotify.'); });
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); add(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text')); });
 
@@ -387,11 +545,11 @@ const SIDE = {
   idle: [['Je prends le train', () => run(trip)]], focus: [['Pause', () => run(rest)], ['Réunion', () => run(() => aside('meet'))], ['Terminer', () => run(stop)]],
   trip: [['Sieste', () => run(sleep)], ['Terminer', () => run(stop)]], talk: [['Terminer', () => run(stop)]], meet: [['Terminer', () => run(stop)]], rest: [['Terminer', () => run(stop)]], nap: [],
 };
-const dots = Array.from({ length: 120 }, () => mk('i')); $('dots').append(...dots);
+const dots = Array.from({ length: 60 }, () => mk('i')); $('dots').append(...dots);
 let shown = '';
 function render() {
-  document.body.dataset.s = $('dock').dataset.s = state; if (pipW) pipW.document.body.dataset.s = state;
-  $('mainTxt').textContent = nap?.wake ? 'Je suis réveillé' : LAB[state]; if (!flashed) $('state').textContent = TXT[state];
+  document.body.dataset.s = state; if (pipW) pipW.document.body.dataset.s = state;
+  $('mainTxt').textContent = nap?.wake ? 'Je suis réveillé' : LAB[state]; $('state').textContent = flashed || TXT[state]; $('talkTxt').textContent = nap?.wake ? 'Réveillé' : { idle: 'Commencer', focus: 'On me parle', trip: 'On me parle', nap: 'Annuler' }[state] || 'Reprendre'; $('talk').setAttribute('aria-label', $('talkTxt').textContent);
   const tripPick = state === 'idle';
   if (shown !== state) {
     shown = state; $('side').replaceChildren(...SIDE[state].map(([n, f]) => mk('button', { className: 'ghost', textContent: n, onclick: f })));
@@ -400,12 +558,15 @@ function render() {
   $('durs').hidden = state !== 'idle'; [...$('durs').children].forEach((b, i) => b.classList.toggle('on', DUR[i][1] === S.dur));
   $('note').hidden = !['focus', 'trip'].includes(state);
   $('notes').hidden = !S.notes.length || !['idle', 'rest'].includes(state);
-  const has = src === 'yt' ? !!ytItem : !!st?.item; $('now').hidden = !has;
-  if (has) {
-    const i = st?.item; $('title').textContent = src === 'yt' ? ytItem.n : `${i.name}, ${i.artists?.map(a => a.name).join(', ') || i.show?.name || ''}`;
-    $('play').classList.toggle('on', playing()); $('next').textContent = src === 'yt' ? '+5 min' : 'Suivant';
-    if (document.activeElement !== $('vol') && pipW?.document.activeElement !== $('vol')) $('vol').value = src === 'yt' ? S.ytVol : st?.device?.volume_percent ?? 60;
-  }
+  const y = src === 'yt' && !!ytItem, i = !y && st?.item, last = find(S.cur), art = i ? (i.album?.images || i.images || i.show?.images)?.[0]?.url : thumb(y ? ytItem : last);
+  $('dock').dataset.src = y || (!i && last?.k === 'yt') ? 'yt' : 'sp'; if (pipS) pipS.parentNode.dataset.src = $('dock').dataset.src;
+  $('here').hidden = !(pipW && y && tv && !tvIn()); $('stage').hidden = !!pipW && !(y && tv && !tvIn());
+  if (tv) tv.hidden = !y; $('cover').hidden = y && !!tv && (!pipW || tvIn());
+  if (art && $('art').src !== art) $('art').src = art; $('art').hidden = !art; $('hint').hidden = !!art;
+  $('title').textContent = (pipW && flashed) || (y ? ytItem.n : i ? `${i.name}, ${i.artists?.map(a => a.name).join(', ') || i.show?.name || ''}` : last ? 'Reprendre : ' + last.n : '');
+  const yy = $('dock').dataset.src === 'yt'; for (const [b, l] of [['back', yy ? 'Reculer de 30 secondes' : 'Titre précédent'], ['fwd', yy ? 'Avancer de 30 secondes' : 'Titre suivant']]) { $(b).title = l; $(b).setAttribute('aria-label', l); }
+  $('play').classList.toggle('on', playing()); $('skip').hidden = !S.queue.length;
+  if (document.activeElement !== $('vol')) $('vol').value = y || !st?.device ? S.ytVol : st.device.volume_percent ?? 60;
   paint();
 }
 function paint() {
@@ -415,18 +576,18 @@ function paint() {
   else if (l == null) { t = elapsed(); r = t % 3600 / 3600; }
   else { t = Math.ceil(l); if (state === 'focus' && bySet() && ytD()) { setDur0 ??= l; r = 1 - l / Math.max(setDur0, l); } else r = 1 - l / T.total; }
   const s = idle && !t && S.dur === 'set' ? 'Set' : clock(t);
-  $('clock').textContent = s; $('clock').classList.toggle('long', s.length > 5);
-  const n = Math.round(r * 120); dots.forEach((d, i) => d.classList.toggle('on', i < n));
+  $('clock').textContent = s; $('mc').textContent = idle ? '' : s; $('clock').classList.toggle('long', s.length > 5);
+  const n = Math.round(r * 60); dots.forEach((d, i) => d.classList.toggle('on', i < n));
   document.title = idle ? 'Bulle' : `${s} ${{ focus: 'Focus', trip: 'Trajet', talk: 'On te parle', meet: 'Réunion', rest: 'Pause', nap: 'Sieste' }[state]}`;
-  if (!seeking) { let p = 0; if (src === 'yt' && ytD()) p = ytT() / ytD(); else if (st?.item) p = Math.min(1, (st.progress_ms + (st.is_playing ? Date.now() - stAt : 0)) / st.item.duration_ms); $('seek').value = p * 1000; }
+  if (!seeking) { let p = 0; if (src === 'yt') p = ytD() ? ytT() / ytD() : 0; else if (st?.item) p = Math.min(1, (st.progress_ms + (st.is_playing ? Date.now() - stAt : 0)) / st.item.duration_ms); $('seek').value = p * 1000; }
 }
 $('durs').append(...DUR.map(([n, v]) => mk('button', { textContent: typeof v === 'number' ? n + ' min' : n, onclick: () => { S.dur = v; save(); render(); } })));
 let lastPoll = 0, lastBat = 0, lastPos = 0;
 function tick() {
-  const n = Date.now(), l = left();
+  ytSync(); const n = Date.now(), l = left();
   if (T.run && l != null) {
-    if (state === 'focus' && l <= 0 && !(bySet() && !ytD())) finish();
-    else if (state === 'rest' && l <= 0) { chime(); if (S.dur === 'set' && ytItem && !ytItem.pos) run(() => { T.run = false; enter('idle'); say('Pause finie. Choisis ton prochain set.'); }); else run(focus); T.run = false; }
+    if (state === 'focus' && l <= 0 && !bySet()) finish();
+    else if (state === 'rest' && l <= 0) { chime(); if (S.dur === 'set' && ytDone && !S.queue.length) run(() => { T.run = false; enter('idle'); say('Pause finie. Choisis ton prochain set.'); }); else run(focus); T.run = false; }
     else if (state === 'trip' || state === 'nap') {
       if (!T.said.includes(600) && l <= 600) { T.said.push(600); if (!nap) speak('Arrivée dans 10 minutes'); }
       if (!T.said.includes(300) && l <= 300) { T.said.push(300); setAnc(7); if (!nap) { chime(); speak('Arrivée dans 5 minutes'); say('Arrivée dans 5 minutes. Tu entends autour de toi.'); } }
@@ -434,7 +595,7 @@ function tick() {
     }
   }
   if (nap) napTick(n);
-  if (ytOn() && ytItem && n - lastPos > 5000) { lastPos = n; ytItem.pos = ytT(); ytItem.dur = ytD(); save(); }
+  if (ytOn() && ytItem && n - lastPos > 5000) { lastPos = n; if (!ytWant) ytItem.pos = ytT(); save(); }
   if (port && n - lastBat > 60000) { lastBat = n; tx(0xC007); if (ready) tx(0xC01E); }
   if (tok && !ytOn() && n - lastPoll > (['focus', 'trip', 'talk'].includes(state) && src === 'sp' ? 5000 : 15000) && n > holdUntil && (pipW || document.visibilityState === 'visible')) { lastPoll = n; getState().catch(() => {}); }
   paint();
@@ -452,53 +613,72 @@ function keys(e) {
   if (typing) return;
   if (e.code === 'Space') { if (tag === 'BUTTON' && e.target !== $('main')) return; e.preventDefault(); main(); }
   else if (e.key === 'n' && !$('note').hidden) { e.preventDefault(); $('note').focus(); }
-  else if (e.key === 'g') $('keep').click(); else if (e.key === 'm') $('pip').click();
+  else if (e.key === '/' && !pipW) { e.preventDefault(); $('omni').focus(); scrollTo({ top: 0 }); } else if (e.key === 'g') $('keep').click(); else if (e.key === 'm') $('pip').click();
 }
-addEventListener('keydown', keys);
+addEventListener('keydown', keys); $('talk').onclick = main;
 // Évite qu'Espace déclenche le bouton une seconde fois au relâchement
 const noUp = e => { if (e.code === 'Space' && e.target === $('main')) e.preventDefault(); }; addEventListener('keyup', noUp);
 
 /* ---------- Mini-fenêtre toujours visible ---------- */
-let pipW = null;
+let pipW = null, pipS = null;
+// Chrome bloque le son d'une mini-fenêtre tant qu'on n'y a pas cliqué : le set continue donc dans l'onglet, et un clic sur l'image amène la vidéo
+const tvIn = () => !!pipS && tv?.parentNode === pipS;
+const tvHome = () => pipS && pipW.navigator.userActivation?.hasBeenActive ? pipS : $('stage');
 if ('documentPictureInPicture' in window) {
   $('pip').hidden = false;
   $('pip').onclick = async () => {
     if (pipW) return pipW.close();
     try {
-      const w = pipW = await documentPictureInPicture.requestWindow({ width: 400, height: 440 });
+      const w = pipW = await documentPictureInPicture.requestWindow({ width: 440, height: 360 });
       w.document.documentElement.lang = 'fr'; w.document.title = 'Bulle';
       document.querySelectorAll('link[rel=stylesheet]').forEach(l => w.document.head.append(Object.assign(w.document.createElement('link'), { rel: 'stylesheet', href: l.href })));
-      w.document.body.className = 'pip'; w.document.body.append($('dock')); w.addEventListener('keydown', keys); w.addEventListener('keyup', noUp);
+      w.document.body.className = 'pip'; pipS = mk('div', { id: 'stage' }, $('cover')); w.document.body.append(mk('div', { id: 'dock' }, pipS, $('info'), $('seek'), $('bar'))); w.addEventListener('keydown', keys); w.addEventListener('keyup', noUp);
       $('pip').textContent = 'Fermer la mini-fenêtre'; $('away').hidden = false; render();
-      w.addEventListener('pagehide', () => { $('home').append($('dock')); pipW = null; $('pip').textContent = 'Mini-fenêtre'; $('away').hidden = true; render(); });
+      w.addEventListener('pagehide', () => { const back = tvIn() ? ytCarry() : null; $('stage').prepend($('cover')); $('dock').append($('info'), $('seek'), $('bar')); pipW = pipS = null; back?.(); $('pip').textContent = 'Mini-fenêtre'; $('away').hidden = true; render(); });
     } catch { pipW = null; say('La mini-fenêtre n\'a pas pu s\'ouvrir.'); }
   };
 }
 
 /* ---------- Passage d'un PC à l'autre ---------- */
 $('share').onclick = async () => {
-  const d = { l: S.lib.map(({ k, id, n, pos, dur }) => [k, id, n, Math.round(pos || 0), Math.round(dur || 0)]), m: S.moments.map(m => [m.id, m.n, m.t]), d: S.dur, t: S.trip };
+  const d = { l: S.lib.map(({ k, id, n, pos, dur }) => [k, id, n, Math.round(pos || 0), Math.round(dur || 0)]), m: S.moments.map(m => [m.id, m.n, m.t]), d: S.dur, t: S.trip, c: S.chans.map(c => [c.id, c.n]) };
   try { await navigator.clipboard.writeText(REDIRECT + '#i=' + b64(new TextEncoder().encode(JSON.stringify(d)))); say('Lien copié. Ouvre-le sur ton autre PC pour y retrouver tes sets.'); } catch { say('Copie refusée par le navigateur.'); }
 };
 function importLink() {
   const h = location.hash; if (!h.startsWith('#i=')) return; history.replaceState(null, '', location.pathname);
   try {
     const d = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(h.slice(3).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))));
-    const ok = (k, id) => k === 'yt' ? /^[\w-]{11}$/.test(id) : k === 'sp' && /^spotify:(playlist|album|show|artist):\w{22}$/.test(id); let c = 0;
+    const ok = (k, id) => k === 'yt' ? /^[\w-]{11}$/.test(id) : k === 'sp' && /^spotify:(playlist|album|show|artist|track):\w{22}$/.test(id); let c = 0;
     for (const [k, id, n, pos, dur] of d.l || []) { if (!ok(k, id)) continue; const i = S.lib.find(x => x.id === id); if (i) i.pos = +pos || 0; else { S.lib.push({ k, id, n: String(n).slice(0, 200), pos: +pos || 0, dur: +dur || 0 }); c++; } }
     for (const [id, n, t] of d.m || []) if (ok('yt', id) && !S.moments.some(x => x.id === id && x.t === t)) S.moments.push({ id, n: String(n).slice(0, 200), t: +t || 0 });
+    for (const [id, n] of d.c || []) if (/^UC[\w-]{22}$/.test(id) && !S.chans.some(x => x.id === id)) S.chans.push({ id, n: String(n).slice(0, 100) });
     if (DUR.some(x => x[1] === d.d)) S.dur = d.d; if (d.t > 0 && d.t <= 600) S.trip = Math.round(d.t);
     save(); say(`${c} musique${c > 1 ? 's' : ''} ajoutée${c > 1 ? 's' : ''} depuis ton autre PC.`);
   } catch { say('Ce lien est incomplet. Copie-le à nouveau.'); }
 }
 
+/* ---------- Envoi depuis YouTube ---------- */
+// Le favori ouvre un onglet ; si Bulle est déjà ouverte, il lui passe le lien puis se ferme
+const bc = 'BroadcastChannel' in window ? new BroadcastChannel('bulle') : null;
+$('mark').href = `javascript:(()=>{const v=document.querySelector('video'),u=new URL(location.href);if(v){v.pause();if(v.currentTime>5)u.searchParams.set('t',Math.floor(v.currentTime))}open('${REDIRECT}#v='+encodeURIComponent(u.href))})()`;
+$('mark').onclick = e => { e.preventDefault(); say('Glisse ce bouton dans ta barre de favoris, puis clique dessus depuis YouTube.'); };
+async function received() {
+  if (!location.hash.startsWith('#v=')) return false;
+  let v = ''; try { v = decodeURIComponent(location.hash.slice(3)); } catch {} history.replaceState(null, '', location.pathname);
+  if (bc) { const got = new Promise(r => { bc.onmessage = e => e.data?.ok && r(true); setTimeout(r, 500, false); }); bc.postMessage({ v }); if (await got) { close(); say('Set envoyé dans ton autre onglet Bulle. Tu peux fermer celui-ci.'); return true; } }
+  setTimeout(() => { if (!add(v)) say('Ouvre un set sur YouTube avant de cliquer sur le favori.'); }, 300); return false;
+}
+
 /* ---------- Démarrage ---------- */
 (async () => {
-  importLink(); showEars(); showSp(); cards(); moments(); notes(); render();
+  importLink(); showEars(); showSp(); cards(); moments(); notes(); queue(); chans(); keyUi(); render();
+  if (await received()) return;
+  if (bc) bc.onmessage = e => { if (typeof e.data?.v !== 'string') return; bc.postMessage({ ok: 1 }); if (!add(e.data.v)) say('Ce lien n\'est pas un set YouTube.'); };
+  feed();
   // Un worker garde le rythme : Chrome ralentit les minuteries des onglets en arrière-plan
   try { const wk = E.wk = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),500)'], { type: 'text/javascript' }))); wk.onmessage = tick; wk.onerror = () => { wk.onerror = null; setInterval(tick, 500); }; } catch { setInterval(tick, 500); }
   await callback(); showSp(); render(); if (tok) lists();
-  btAuto(); addEventListener('focus', btAuto); navigator.serial?.addEventListener?.('connect', btAuto);
+  btAuto(true); addEventListener('focus', btAuto); navigator.serial?.addEventListener?.('connect', btAuto);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 }
