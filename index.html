@@ -6,7 +6,7 @@
 <title>Bulle</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ffd60a'/%3E%3Ccircle cx='16' cy='16' r='7'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@900&family=Geist:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head><body data-s="idle">
 <header>
 <input id="omni" type="text" autocomplete="off" spellcheck="false" placeholder="Cherche un set, un titre, ou colle un lien" aria-label="Chercher ou coller un lien">
@@ -44,10 +44,12 @@
 <button id="fwd" class="ic"><svg class="spi" viewBox="0 0 24 24"><path d="M6 4v16l10-8zM16.500 4H19v16h-2.500z"/></svg><b class="yti">+30</b></button>
 <button id="skip" class="ic" aria-label="Set suivant" title="Set suivant" hidden><svg viewBox="0 0 24 24"><path d="M6 4v16l10-8zM16.500 4H19v16h-2.500z"/></svg></button>
 <button id="keep" class="ic" aria-label="Garder" title="Garder (G)"><svg viewBox="0 0 24 24"><path d="M12 20.500C5 15 3 11.700 3 8.600A4.600 4.600 0 0 1 12 7a4.600 4.600 0 0 1 9 1.600c0 3.100-2 6.400-9 11.900z"/></svg></button>
+<button id="nope" class="ic" aria-label="Pas pour moi : passer et ne plus proposer ce set" title="Pas pour moi : passer et ne plus proposer" hidden><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.500a7.500 7.500 0 0 1 4.600 1.600L6.100 16.600A7.500 7.500 0 0 1 12 4.500zm0 15a7.500 7.500 0 0 1-4.600-1.600L17.900 7.400A7.500 7.500 0 0 1 12 19.500z"/></svg></button>
 <button id="dev" class="ic" aria-label="Passer Spotify sur un autre appareil" title="Passer Spotify sur un autre appareil" hidden><svg viewBox="0 0 24 24"><path d="M2 4h14v3h-2V6H4v8h8v2H9v2h3v2H4v-2h3v-2H2zM14 9h8v12h-8zm2 2v7h4v-7z" fill-rule="evenodd"/></svg></button>
 <label class="vol">Volume<input id="vol" type="range" min="0" max="100" value="60"></label>
 <button id="talk" class="inpip"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H10l-5 4v-4H4z"/></svg><span id="talkTxt">On me parle</span></button>
 </div></div>
+<div id="tl" hidden><p id="tlMsg" class="soft" role="status"></p><div id="tlBox" hidden><div class="head"><h2>Morceaux du set</h2><button id="tlNext" class="ghost">Morceau suivant</button></div><ol id="tlList"></ol></div></div>
 <p id="away" hidden>La mini-fenêtre est ouverte. Clique sur son image pour y voir la vidéo, et garde cet onglet ouvert.</p></div>
 
 <div id="desk">
@@ -67,7 +69,7 @@
 <div id="go"><div class="head"><h2>Lancer un set</h2><button id="news" class="solid" hidden></button></div><div class="row"><div class="row" id="moods"></div><div class="have"><label for="have">J'ai</label><input id="have" type="text" inputmode="numeric" autocomplete="off" aria-label="Temps disponible"><button id="haveGo" aria-label="Trouver un set de cette durée">Trouver</button></div></div></div>
 <div id="found" hidden><div class="head"><h2 id="foundT"></h2><button id="long" class="ghost">Sets longs</button><button id="foundX" class="link">Fermer</button></div><p id="foundMsg" class="soft"></p><div class="row" id="foundAct"></div><div class="cards" id="foundYt"></div><h3 id="foundSpT" hidden>Sur Spotify</h3><div class="cards" id="foundSp"></div></div>
 <div id="next" hidden><h2>À suivre</h2><ul id="nextList"></ul></div>
-<div id="chan" hidden><div class="head"><h2>Mes chaînes</h2></div><div class="row" id="chips"></div><p id="chanMsg" class="soft"></p><div class="cards" id="feed"></div></div>
+<div id="chan"><div class="head"><h2>Mes chaînes</h2></div><div class="row" id="chips"></div><p id="chanMsg" class="soft"></p><div class="cards" id="feed"></div><div id="sug"><p id="sugT" class="soft"></p><div class="row" id="sugL"></div></div></div>
 <div><h2 id="cardsT">Mes musiques</h2><div class="cards" id="cards"></div><button id="more" class="link" hidden>Tout afficher</button></div>
 <div id="mom" hidden><h2>Moments gardés</h2><ul id="momList"></ul></div>
 </section>
@@ -77,4 +79,4 @@
 <div class="row"><button id="share" class="link">Copier mes sets pour un autre PC</button><button id="keySet" class="link" popovertarget="keyPop">Recherche YouTube</button></div>
 <span>Espace : gros bouton. N : noter. G : garder. M : mini-fenêtre. / : chercher.</span><span>Projet personnel, sans lien avec Nothing, Spotify ou YouTube. Protocole Bluetooth documenté par le projet Ear (web).</span></footer>
 <div id="toast" role="status" hidden><span id="toastTxt"></span><button id="undo" hidden>Annuler</button></div>
-<script src="app.js?v=5"></script></body></html>
+<script src="app.js?v=6"></script></body></html>

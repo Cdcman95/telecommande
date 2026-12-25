@@ -83,6 +83,10 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 #go .ghost{min-height:50px;border-radius:25px;padding-inline:20px}#go[aria-busy] button{opacity:.55;cursor:progress}
 .have{display:flex;align-items:center;background:var(--fill);border-radius:25px;padding-left:20px;font-weight:500}.have #have{width:78px;min-height:50px;text-align:center;font-weight:600;text-decoration:underline;text-underline-offset:4px}.have button{min-height:42px;margin-right:4px;background:var(--ink);color:var(--bg);font-weight:600}
 .tag{position:absolute;top:8px;left:8px;background:#ffd60a;color:#0b0b0b;font-size:13px;font-weight:600;border-radius:10px;padding:2px 9px;pointer-events:none}
+.add{border:1.5px dashed var(--line);font-weight:500}.add:hover{background:var(--fill)}#sugT{margin-bottom:10px}#feed:not(:empty)+#sug{margin-top:22px}#chips:empty{display:none}
+#tl{margin-top:18px}#tlList{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto;position:relative}
+#tlList button{display:flex;gap:14px;width:100%;text-align:left;border-radius:12px;padding:8px 12px;align-items:baseline}#tlList button:hover{background:var(--fill)}
+#tlList span{flex:none;width:62px;color:var(--soft);font-variant-numeric:tabular-nums}#tlList b{font-weight:500}#tlList .on button{background:var(--ink);color:var(--bg)}#tlList .on span{color:inherit}#tlNext:disabled{opacity:.45;cursor:default}
 .empty{grid-column:1/-1;border:2px dashed var(--line);border-radius:18px;padding:32px 20px;text-align:center;font-size:18px}
 footer{display:grid;gap:10px;justify-items:start;padding:0 clamp(16px,3vw,40px) 28px;max-width:1480px;margin:auto;font-size:14px;color:var(--soft)}footer .row{gap:24px}
 #mark{display:inline-block;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none;border-radius:18px;padding:8px 16px;margin-right:10px;cursor:grab}
@@ -108,6 +112,7 @@ footer{display:grid;gap:10px;justify-items:start;padding:0 clamp(16px,3vw,40px) 
 .pip #talk{display:flex;align-items:center;gap:8px;min-height:42px;padding:0 16px;margin-left:8px;background:var(--ink);color:var(--bg);font-weight:600;font-size:14px;white-space:nowrap}
 .pip[data-s=focus] #talk,.pip[data-s=trip] #talk{background:#ffd60a;color:#0b0b0b}
 .pip #talk svg{width:20px;height:20px;flex:none}
+@media(max-width:480px){.pip #nope{display:none}}
 @media(max-width:400px){.pip #talkTxt{display:none}.pip #talk{padding:0 12px}}
 @media(max-width:300px){.pip #keep,.pip #skip{display:none}.pip #bar{gap:0}.pip #talk{margin-left:4px}}
 @media(max-height:270px){.pip #seek{display:none}}

@@ -12,7 +12,7 @@ const CID = '32c766d296a5425c8c0430eda26a7cb6';
 
 /* ---------- Mémoire ---------- */
 const KEY = 'telecommande-ear3a', TOK = 'telecommande-spotify';
-const S = { v: 2, dur: 50, trip: 45, task: '', cur: '', lib: [], lists: [], at: {}, notes: [], moments: [], ytVol: 60, queue: [], chans: [], key: '', long: true, have: 50, rate: { on: 18, off: 11 }, keep: '', kept: [], mode: { focus: 1, trip: 1, rest: 7, meet: 7 } };
+const S = { v: 2, dur: 50, trip: 45, task: '', cur: '', lib: [], lists: [], at: {}, notes: [], moments: [], ytVol: 60, queue: [], chans: [], key: '', long: true, no: [], have: 50, rate: { on: 18, off: 11 }, keep: '', kept: [], mode: { focus: 1, trip: 1, rest: 7, meet: 7 } };
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const store = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 {
@@ -253,7 +253,7 @@ function ytDrop() { tv?.remove(); tv = yt = null; ytOk = false; ytState = -1; yt
 function ytFrame(it, pos, play) {
   ytDrop();
   return new Promise((ok, no) => {
-    ytFree = ok; const f = tv = mk('iframe', { src: 'player.html?v=5', title: 'Lecteur YouTube', allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture' });
+    ytFree = ok; const f = tv = mk('iframe', { src: 'player.html?v=6', title: 'Lecteur YouTube', allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture' });
     const live = g => a => { if (tv === f) g(a); };
     const bad = live(() => { ytDrop(); no(Error('YouTube est injoignable.')); });
     setTimeout(() => { if (!ytOk) bad(); }, 15000);
@@ -280,7 +280,7 @@ function ytError(c) {
 }
 async function ytPlay(it, at) {
   ours(8000); const pos = at ?? (it.dur && it.pos > it.dur - 60 ? 0 : it.pos || 0);
-  ytItem = it; src = 'yt'; ytDone = false; ytGo = true; tun = null; tunT = -1; tunMove = Date.now(); ytFrom(pos); ytFadeN++; render();
+  ytItem = it; src = 'yt'; ytDone = false; ytGo = true; tun = null; tunT = -1; tunMove = Date.now(); ytFrom(pos); ytFadeN++; tracks(it); render();
   if (ytOk) { yt.setVolume(8); yt.loadVideoById({ videoId: it.id, startSeconds: pos }); } else await ytFrame(it, pos, true);
   if (!ytOk || ytItem !== it) return;
   ytFade(8, S.ytVol, 2500); render();
@@ -291,6 +291,47 @@ function ytCarry() {
   ytSync(); const had = !!tv && !!ytItem, on = ytOn(), at = ytSeen, it = ytItem; ours(9000); ytDrop();
   return () => { if (had) mus(async () => { ytFrom(at); await ytFrame(it, at, on && src === 'yt'); if (ytOk) yt.setVolume(S.ytVol); render(); }); };
 }
+
+/* Tracklist : lue dans la description, sinon dans les commentaires les plus utiles */
+const TC = /(?:^|[^\d:.])((?:\d{1,2}:)?\d{1,3}:[0-5]\d)(?![\d:])/;
+function readTracks(s, dur) {
+  const out = [];
+  for (const line of (s || '').split(/\r?\n/)) {
+    const m = TC.exec(line); if (!m) continue;
+    const p = m[1].split(':').map(Number), at = p.length > 2 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
+    let n = line.replace(new RegExp(TC.source, 'g'), ' ').replace(/[\[(]\s*[\])]/g, ' ').replace(/\s+/g, ' ').trim();
+    n = n.replace(/^(?:#?\d{1,3}\s*[.)\]]\s*)/, '').replace(/^[\s\-–—|:•>\])]+|[\s\-–—|:•<\[(]+$/g, '');
+    if (!n || n.length > 160 || (dur && at > dur) || (out.length && at <= out.at(-1).t)) continue;
+    out.push({ t: at, n });
+  }
+  return out;
+}
+const tlMem = new Map(); let tl = [], tlFor = '', tlAt = -2;
+async function tracks(it) {
+  tlFor = it.id; tl = tlMem.get(it.id) || []; tlDraw(it.id && S.key && !tlMem.has(it.id) ? 'Recherche de la tracklist…' : '');
+  if (!S.key || tlMem.has(it.id)) return;
+  let l = [], why = '';
+  try {
+    const v = (await gapi('videos', { part: 'snippet,contentDetails', id: it.id })).items?.[0], dur = isoDur(v?.contentDetails?.duration); l = readTracks(v?.snippet?.description, dur);
+    if (l.length < 4) { const c = await gapi('commentThreads', { part: 'snippet', videoId: it.id, order: 'relevance', maxResults: 50, textFormat: 'plainText' }).catch(() => ({})); for (const x of c.items || []) { const m = readTracks(x.snippet?.topLevelComment?.snippet?.textDisplay, dur); if (m.length > l.length) l = m; } }
+    if (l.length < 4) l = []; tlMem.set(it.id, l);
+  } catch { why = 'La tracklist n\'a pas pu être chargée.'; }
+  if (tlFor === it.id) { tl = l; tlDraw(why); render(); }
+}
+function tlDraw(m) {
+  tlAt = -2; $('tlMsg').textContent = m || (tl.length ? '' : S.key ? 'Pas de tracklist publiée pour ce set.' : ''); $('tlMsg').hidden = !$('tlMsg').textContent; $('tlBox').hidden = !tl.length;
+  $('tlList').replaceChildren(...tl.map(x => mk('li', {}, mk('button', { onclick: () => jump(x.t) }, mk('span', { textContent: clock(x.t) }), mk('b', { textContent: x.n })))));
+}
+const jump = s => mus(async () => { if (!ytItem) return; if (!ytOk) return pick(ytItem, s); ytSeek(s); if (!ytOn() && ['idle', 'rest', 'talk', 'meet'].includes(state)) return $('main').click(); if (!ytOn()) yt.playVideo(); paint(); });
+const tlNow = () => { let k = -1; const s = ytT(); while (k + 1 < tl.length && tl[k + 1].t <= s + 1) k++; return k; };
+function tlPaint() {
+  const k = tlNow(); if (k === tlAt || !tl.length) return; tlAt = k;
+  const box = $('tlList'); [...box.children].forEach((e, i) => { e.classList.toggle('on', i === k); if (i === k) e.firstChild.setAttribute('aria-current', 'true'); else e.firstChild.removeAttribute('aria-current'); });
+  // On suit le morceau dans la liste seulement, sans faire bouger la page
+  if (k >= 0 && !box.matches(':hover')) box.scrollTop = box.children[k].offsetTop - 48;
+  $('tlNext').disabled = k + 1 >= tl.length; render();
+}
+$('tlNext').onclick = () => { const x = tl[tlNow() + 1]; if (x) jump(x.t); };
 
 /* Recherche et chaînes : API officielle, avec la clé de l'utilisateur envoyée dans un en-tête */
 async function gapi(path, q, key = S.key) {
@@ -318,7 +359,7 @@ const playing = () => ytOn() || !!st?.is_playing;
 const all = () => { const seen = new Set(S.lib.map(i => i.id)); return [...S.lib, ...S.lists.filter(i => !seen.has(i.id))]; };
 const find = id => all().find(i => i.id === id);
 async function playItem(it, at) {
-  held = null; S.cur = it.id; S.at[it.id] = Date.now(); save(); cards();
+  held = null; S.cur = it.id; S.at[it.id] = Date.now(); save(); cards(); chans();
   if (it.k === 'yt') { if (tok && st?.is_playing) { api('PUT', '/me/player/pause').catch(() => {}); st.is_playing = false; } await ytPlay(it, at); }
   else {
     if (!tok) return say('Connecte Spotify en haut de la page pour lire cette playlist.');
@@ -473,21 +514,27 @@ $('long').onclick = () => { S.long = !S.long; save(); search(found.t); };
 /* Chaînes suivies */
 let feedAt = 0, feedL = [], feedAll = [], feedNext = Date.now() + 600000;
 // « Nouveau » : sorti après ta dernière visite de la chaîne, et jamais lancé ici
-function isNew(i) { const s = i.at && S.chans.find(c => c.id === i.ch?.id)?.s; return !!s && i.at > s && !S.at[i.id]; }
+function isNew(i) { const s = i.at && S.chans.find(c => c.id === i.ch?.id)?.s; return !!s && i.at > s && !S.at[i.id] && okd(i); }
 const seen = c => { c.s = new Date().toISOString(); };
 function badge() { const n = feedAll.filter(isNew).length; $('news').hidden = !n; $('news').textContent = n > 1 ? `${n} nouveaux sets` : '1 nouveau set'; return n; }
 $('news').onclick = () => { findN++; found = { t: 'Nouveaux sets', chan: true, yt: feedAll.filter(isNew) }; results(); $('found').scrollIntoView({ behavior: 'smooth', block: 'start' }); S.chans.forEach(seen); save(); chans(); };
+const SUGG = [['UCGBpxWJr9FNOcFYA5GkKrMg', 'Boiler Room'], ['UCPKT_csvP72boVX0XrMtagQ', 'Cercle'], ['UCmfF7JZv26UUKyRedViGIlw', 'HÖR Berlin'], ['UCQdCIrTpkhEH5Z8KPsn7NvQ', 'Mixmag'], ['UCJEKlziKdxoos1qbptjGgLg', 'DJ Mag'], ['UC-smeLB9AnOTeypr1YyjJ3A', 'ARTE Concert'], ['UCsN8M73DMWa8SPp5o_0IAQQ', 'Tomorrowland'], ['UCDHvlud7Hf86FxFsogrBcMg', 'Resident Advisor'], ['UCJOtExbMu0RqIdiE4nMUPxQ', 'The Lot Radio'], ['UCnOxaDXBiBXg9Nn9hKWu6aw', 'Defected']];
+let sugAll = false;
+function sugg() {
+  const l = SUGG.filter(([id]) => !S.chans.some(c => c.id === id)), open = sugAll || S.chans.length < 3;
+  $('sug').hidden = !l.length; $('sugT').hidden = !open; $('sugT').textContent = S.chans.length ? 'À suivre aussi' : 'Suis celles que tu aimes : leurs nouveaux sets arrivent ici.';
+  $('sugL').replaceChildren(...(open ? l.map(([id, n]) => { const b = mk('button', { className: 'add', textContent: '+ ' + n, onclick: () => follow({ id, n }) }); b.setAttribute('aria-label', 'Suivre ' + n); return b; }) : [mk('button', { className: 'link', textContent: 'Voir d\'autres chaînes', onclick: () => { sugAll = true; sugg(); } })]));
+}
 function chans() {
-  $('chan').hidden = !S.chans.length;
   $('chips').replaceChildren(...S.chans.map(c => { const x = mk('button', { textContent: '×', onclick: () => { const k = S.chans.indexOf(c); S.chans.splice(k, 1); feedAt = 0; save(); chans(); feed(); say('Chaîne retirée.', () => { S.chans.splice(k, 0, c); feedAt = 0; save(); chans(); feed(); }); $('undo').textContent = 'Annuler'; } }); x.setAttribute('aria-label', 'Ne plus suivre ' + c.n); return mk('div', { className: 'chip' }, mk('button', { textContent: c.n + (n => n ? ` (${n} nouveau${n > 1 ? 'x' : ''})` : '')(feedAll.filter(i => i.ch.id === c.id && isNew(i)).length), onclick: () => showChan(c) }), x); }));
-  $('feed').replaceChildren(...feedL.map(mine2)); badge();
+  $('feed').replaceChildren(...feedL.filter(okd).map(mine2)); badge(); sugg();
 }
 async function feed() {
   if (!S.chans.length || !S.key || Date.now() - feedAt < 3600000) { if (!S.chans.length) feedL = feedAll = []; $('chanMsg').textContent = S.key || !S.chans.length ? '' : 'Active la recherche YouTube, en bas de page, pour voir leurs derniers sets.'; return chans(); }
   feedAt = Date.now(); S.chans.forEach(c => c.s ??= new Date().toISOString()); save(); $('chanMsg').textContent = feedL.length ? '' : 'Recherche des derniers sets…';
   try {
     const ids = (await Promise.all(S.chans.slice(0, 20).map(c => uploads(c.id, 8).catch(e => { if (/Limite|clé/.test(e.message)) throw e; return []; })))).flat();
-    feedAll = (await videos(ids)).filter(v => v.dur >= 1200).sort((a, b) => b.at.localeCompare(a.at)); feedL = feedAll.slice(0, 10);
+    feedAll = (await videos(ids)).filter(v => v.dur >= 1200 && okd(v)).sort((a, b) => b.at.localeCompare(a.at)); feedL = feedAll.slice(0, 10);
     $('chanMsg').textContent = feedL.length ? '' : 'Pas de set de plus de 20 minutes parmi leurs dernières vidéos.';
   } catch (e) { feedAt = 0; $('chanMsg').textContent = e instanceof TypeError ? 'Pas de connexion à YouTube.' : e.message; }
   chans();
@@ -513,14 +560,25 @@ async function sets(q, long = true) {
   const now = load(CK) || {}; for (const k in now) if (Date.now() - now[k].at > 604800000) delete now[k];
   if (l.length) store(CK, { ...now, [q]: { at: Date.now(), l } }); return l;
 }
-const fresh = l => { const o = l.filter(i => i.id !== ytItem?.id), n = o.filter(i => !S.at[i.id]); return n.length ? n[Math.random() * n.length | 0] : o.sort((a, b) => S.at[a.id] - S.at[b.id])[0]; };
+// « Pas pour moi » : le set passe, et ne sera plus jamais proposé
+const okd = i => !S.no.includes(i.id);
+let lastGo = null;
+async function nope() {
+  const i = ytItem, at = ytT(), k = S.lib.indexOf(i); if (!i) return;
+  S.no.unshift(i.id); S.no.length = Math.min(S.no.length, 1000); if (k >= 0) S.lib.splice(k, 1); if (S.cur === i.id) S.cur = '';
+  save(); cards(); chans();
+  if (S.queue.length) await playItem(take()); else await (lastGo || surprise)();
+  say('Ce set ne te sera plus proposé.', () => { S.no = S.no.filter(x => x !== i.id); if (k >= 0 && !S.lib.includes(i)) S.lib.splice(k, 0, i); save(); cards(); chans(); pick(i, at); });
+}
+$('nope').onclick = () => go(nope)();
+const fresh = l => { const o = l.filter(i => i.id !== ytItem?.id && okd(i)), n = o.filter(i => !S.at[i.id]); return n.length ? n[Math.random() * n.length | 0] : o.sort((a, b) => S.at[a.id] - S.at[b.id])[0]; };
 let goBusy = false;
 const go = f => async () => { if (goBusy) return; goBusy = true; $('go').setAttribute('aria-busy', true); try { await f(); } catch (e) { say(e instanceof TypeError ? 'Pas de connexion.' : e.message); } goBusy = false; $('go').removeAttribute('aria-busy'); };
 async function mood(n, q, why = '') {
   let i, err; if (S.key) try { i = fresh(await sets(q)); } catch (e) { err = e; }
   if (!i && tok) { const l = ((await api('GET', '/search?' + new URLSearchParams({ q: q.replace('dj set', 'mix'), type: 'playlist', limit: 5 }))).playlists?.items || []).filter(Boolean).map(p => ({ k: 'sp', id: p.uri, n: p.name, by: 'Playlist', img: p.images?.[0]?.url })); i = l[Math.random() * l.length | 0]; }
   if (!i) { if (err) throw err; if (!S.key) return $('keyPop').showPopover(); return say('Rien trouvé pour cette ambiance.'); }
-  pick(i); say(why || `${n}. Reclique pour un autre.`);
+  lastGo = () => mood(n, q, why); pick(i); say(why || `${n}. Reclique pour un autre.`);
 }
 let deep = { k: '', at: 0, l: [] };
 async function surprise() {
@@ -528,7 +586,7 @@ async function surprise() {
   const k = S.chans.map(c => c.id).join();
   if (deep.k !== k || Date.now() - deep.at > 3600000) deep = { k, at: Date.now(), l: (await videos((await Promise.all(S.chans.slice(0, 20).map(c => uploads(c.id, 50).catch(() => [])))).flat())).filter(i => i.dur >= 1200) };
   const i = fresh([...deep.l]); if (!i) { deep.k = ''; return say('Aucun set de plus de 20 minutes chez tes chaînes.'); }
-  const old = S.at[i.id]; pick(i); say(old ? `Tu as tout écouté : voici le plus ancien, de ${i.ch.n}.` : `Surprise de ${i.ch.n}. Reclique pour une autre.`);
+  const old = S.at[i.id]; lastGo = surprise; pick(i); say(old ? `Tu as tout écouté : voici le plus ancien, de ${i.ch.n}.` : `Surprise de ${i.ch.n}. Reclique pour une autre.`);
 }
 const toMin = s => { const m = /^\s*(\d+)\s*h\s*(\d*)/i.exec(s); return Math.min(480, Math.max(5, m ? m[1] * 60 + (+m[2] || 0) : parseInt(s) || S.have)); };
 async function haveTime() {
@@ -536,7 +594,7 @@ async function haveTime() {
   if (!S.key) return $('keyPop').showPopover();
   const me = ++findN, f = found = { t: `Des sets d'environ ${human(m * 60)}`, chan: true, msg: 'Recherche…' }; results(); $('found').scrollIntoView({ behavior: 'smooth', block: 'start' });
   const rest = i => (i.dur - (i.pos > 30 ? i.pos : 0)) / 60, gap = i => { const r = rest(i) - m; return r > 0 ? r * 1.5 : -r; };
-  const fit = l => [...new Map(l.map(i => [i.id, find(i.id) || i])).values()].filter(i => i.k === 'yt' && i.dur && Math.abs(rest(i) - m) <= Math.max(4, m * .2)).sort((a, b) => gap(a) - gap(b)).slice(0, 12);
+  const fit = l => [...new Map(l.map(i => [i.id, find(i.id) || i])).values()].filter(i => i.k === 'yt' && i.dur && okd(i) && Math.abs(rest(i) - m) <= Math.max(4, m * .2)).sort((a, b) => gap(a) - gap(b)).slice(0, 12);
   let l = [...S.lib, ...feedAll, ...deep.l, ...Object.values(load(CK) || {}).flatMap(x => x.l)], err;
   try { if (fit(l).length < 12) l.push(...await sets(`dj set ${m} min`, m > 20)); for (const [, q] of MOODS) if (m > 20 && fit(l).length < 6) l.push(...await sets(q)); } catch (e) { err = e; }
   if (me !== findN) return; f.yt = fit(l); f.msg = f.yt.length ? '' : err ? (err instanceof TypeError ? 'Pas de connexion.' : err.message) : 'Aucun set de cette durée. Essaie un peu plus ou un peu moins.'; results();
@@ -557,7 +615,7 @@ $('keyDel').onclick = () => { S.key = ''; save(); keyUi('Clé retirée de ce PC.
 
 // Un clic sur une musique suffit : elle démarre, et la session avec
 function pick(i, at) {
-  i = own(i);
+  i = own(i); if (!okd(i)) { S.no = S.no.filter(x => x !== i.id); save(); }
   if (['idle', 'rest', 'talk', 'meet'].includes(state)) { const back = state === 'talk' || state === 'meet' ? prev : null; run(() => focus({ item: i, at, back })); }
   else { setDur0 = null; mus(() => playItem(i, at)); }
   scrollTo({ top: 0, behavior: 'smooth' });
@@ -661,13 +719,14 @@ function render() {
   $('here').hidden = !(pipW && y && tv && !tvIn()); $('stage').hidden = !!pipW && !(y && tv && !tvIn());
   if (tv) tv.hidden = !y; $('cover').hidden = y && !!tv && (!pipW || tvIn());
   if (art && $('art').src !== art) $('art').src = art; $('art').hidden = !art; $('hint').hidden = !!art;
-  $('title').textContent = (pipW && flashed) || (y ? ytItem.n : i ? `${i.name}, ${i.artists?.map(a => a.name).join(', ') || i.show?.name || ''}` : last ? 'Reprendre : ' + last.n : '');
+  $('tl').hidden = !y; $('title').textContent = (pipW && flashed) || (y ? (pipW && tl[tlNow()]?.n) || ytItem.n : i ? `${i.name}, ${i.artists?.map(a => a.name).join(', ') || i.show?.name || ''}` : last ? 'Reprendre : ' + last.n : '');
   const yy = $('dock').dataset.src === 'yt'; for (const [b, l] of [['back', yy ? 'Reculer de 30 secondes' : 'Titre précédent'], ['fwd', yy ? 'Avancer de 30 secondes' : 'Titre suivant']]) { $(b).title = l; $(b).setAttribute('aria-label', l); }
-  $('dev').hidden = !tok || !st?.item || y; $('play').classList.toggle('on', playing()); $('skip').hidden = !S.queue.length;
+  $('nope').hidden = !y; $('dev').hidden = !tok || !st?.item || y; $('play').classList.toggle('on', playing()); $('skip').hidden = !S.queue.length;
   if (document.activeElement !== $('vol')) $('vol').value = y || !st?.device ? S.ytVol : st.device.volume_percent ?? 60;
   paint();
 }
 function paint() {
+  if (src === 'yt') tlPaint();
   const l = left(), idle = state === 'idle';
   let t, r;
   if (idle) { t = typeof S.dur === 'number' ? S.dur * 60 : 0; const c = find(S.cur); if (S.dur === 'set') t = c?.k === 'yt' && c.dur ? c.dur - (c.pos || 0) : 0; r = 0; }
