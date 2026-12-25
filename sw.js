@@ -1,7 +1,7 @@
 // Garde une copie de la page pour l'ouvrir sans réseau. Le réseau passe toujours en premier.
-const CACHE = 'bulle-3';
+const CACHE = 'bulle-4';
 self.addEventListener('install', e => e.waitUntil(
-  caches.open(CACHE).then(c => c.addAll(['./', 'style.css?v=3', 'app.js?v=3', 'player.html?v=3', 'player.js?v=3'])).then(() => self.skipWaiting())));
+  caches.open(CACHE).then(c => c.addAll(['./', 'style.css?v=4', 'app.js?v=4', 'player.html?v=4', 'player.js?v=4'])).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE && /^(telecommande|bulle)-/.test(x)).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);

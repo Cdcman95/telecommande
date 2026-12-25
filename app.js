@@ -25,6 +25,10 @@ const store = (k, v) => { try { v == null ? localStorage.removeItem(k) : localSt
     S.v = 2;
   }
 }
+// La clé YouTube a sa propre case : l'enregistrement d'un autre onglet ne peut pas l'effacer
+const YK = 'bulle-youtube', oldKey = S.key;
+Object.defineProperty(S, 'key', { enumerable: false, get: () => load(YK) || '', set: v => store(YK, v || null) });
+if (oldKey && !S.key) S.key = oldKey;
 const save = () => store(KEY, S);
 
 let tt;
@@ -202,7 +206,7 @@ function ytDrop() { tv?.remove(); tv = yt = null; ytOk = false; ytState = -1; yt
 function ytFrame(it, pos, play) {
   ytDrop();
   return new Promise((ok, no) => {
-    ytFree = ok; const f = tv = mk('iframe', { src: 'player.html?v=3', title: 'Lecteur YouTube', allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture' });
+    ytFree = ok; const f = tv = mk('iframe', { src: 'player.html?v=4', title: 'Lecteur YouTube', allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture' });
     const live = g => a => { if (tv === f) g(a); };
     const bad = live(() => { ytDrop(); no(Error('YouTube est injoignable.')); });
     setTimeout(() => { if (!ytOk) bad(); }, 15000);
@@ -668,6 +672,16 @@ async function received() {
   if (bc) { const got = new Promise(r => { bc.onmessage = e => e.data?.ok && r(true); setTimeout(r, 500, false); }); bc.postMessage({ v }); if (await got) { close(); say('Set envoyé dans ton autre onglet Bulle. Tu peux fermer celui-ci.'); return true; } }
   setTimeout(() => { if (!add(v)) say('Ouvre un set sur YouTube avant de cliquer sur le favori.'); }, 300); return false;
 }
+
+// Plusieurs onglets ouverts : chacun reprend ce que l'autre vient d'enregistrer
+addEventListener('storage', e => {
+  if (e.key === YK) { keyUi(); feedAt = 0; feed(); return results(); }
+  if (e.key !== KEY || !e.newValue) return;
+  try { const n = JSON.parse(e.newValue); for (const k in S) if (n[k] !== undefined) S[k] = n[k]; } catch { return; }
+  if (ytItem) ytItem = find(ytItem.id) || ytItem;
+  if (document.activeElement !== $('task')) $('task').value = S.task;
+  cards(); queue(); chans(); moments(); notes(); render();
+});
 
 /* ---------- Démarrage ---------- */
 (async () => {
